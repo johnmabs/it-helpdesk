@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# IT Helpdesk
 
-## Getting Started
+Plateforme de gestion des demandes de support informatique.
 
-First, run the development server:
+## Présentation
+
+IT Helpdesk est une application web permettant aux utilisateurs de soumettre et de suivre des demandes de support informatique. Elle fournit aux techniciens un espace de gestion des tickets et aux administrateurs des outils de gestion de la plateforme.
+
+Le projet est développé progressivement dans le cadre d'un portfolio Software Engineering.
+
+## Stack technique
+
+- **Framework :** Next.js
+- **Langage :** TypeScript
+- **Interface :** React et Tailwind CSS
+- **Gestionnaire de paquets :** pnpm
+
+Les autres composants techniques seront documentés au fur et à mesure de leur intégration.
+
+## Prérequis
+
+- Node.js
+- pnpm
+
+## Installation
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Développement
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+pnpm dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+L'application est accessible à l'adresse http://localhost:3000.
 
-## Learn More
+## Vérifications
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+pnpm lint
+pnpm typecheck
+pnpm build
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## État du projet
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Le projet est actuellement dans sa phase de mise en place des fondations techniques et architecturales.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Les fonctionnalités métier ne sont pas encore implémentées.
