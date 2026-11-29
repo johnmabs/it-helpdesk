@@ -7,3 +7,366 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# IT Helpdesk — Project Engineering Guidelines
+
+## 1. Project overview
+
+IT Helpdesk is a full-stack IT support ticket management application.
+
+The application allows users to report incidents and support requests, while technicians manage and resolve tickets. Administrators manage users, categories, assignments and platform operations.
+
+### Main objectives
+
+- Provide a clear ticket lifecycle.
+- Facilitate collaboration between technicians.
+- Maintain a complete history of important ticket operations.
+- Enforce role-based authorization on the server.
+- Maintain a testable, maintainable and deployable codebase.
+
+## 2. Language and naming conventions
+
+### Language
+
+- User interface: French.
+- User-facing validation and error messages: French.
+- Source code, identifiers and technical documentation: English.
+- Git commit messages: English.
+
+### Naming
+
+- Variables and functions: `camelCase`.
+- React components and classes: `PascalCase`.
+- Types and interfaces: `PascalCase`.
+- Files and directories: `kebab-case`, unless a framework convention requires otherwise.
+- Constants: `UPPER_SNAKE_CASE` only for genuine global constants.
+
+Use descriptive names. Avoid unnecessary abbreviations.
+
+## 3. Architecture
+
+The application follows a feature-based architecture.
+
+### Main responsibilities
+
+- `src/app/`: Next.js routes, layouts and page composition.
+- `src/components/`: shared UI and layout components.
+- `src/features/`: business features and their internal implementation.
+- `src/lib/`: shared technical infrastructure.
+- `src/server/use-cases/`: cross-feature application workflows.
+- `e2e/`: end-to-end tests.
+
+### Feature ownership
+
+The main features are:
+
+- `auth`: authentication user experience and authentication-related schemas.
+- `tickets`: tickets, comments, assignments and ticket history.
+- `users`: user profiles, roles and account management.
+- `categories`: ticket category management.
+- `dashboard`: dashboard data aggregation and presentation.
+
+Each feature owns its business rules and its internal implementation.
+
+Do not create directories, abstractions or files before there is a concrete need.
+
+### Cross-feature communication
+
+Features must not depend directly on another feature's internal implementation.
+
+When cross-feature communication is necessary:
+
+1. Expose an explicit public interface from the owning feature.
+2. Coordinate multi-feature operations through `src/server/use-cases/`.
+3. Keep domain rules inside their owning feature.
+
+Use `public.ts` only when a feature actually needs a public boundary.
+
+Avoid systematic barrel exports.
+
+## 4. Next.js and server/client boundaries
+
+- Use Server Components by default.
+- Use Client Components only when browser-side interactivity requires them.
+- Keep database access, business services and application use cases on the server.
+- Never import Prisma into client-side code.
+- Never expose secrets or internal server data to the browser.
+- Use `server-only` where appropriate to protect server modules.
+- Server Actions and Route Handlers are entry points, not substitutes for business services.
+- Validate all data received from external or client-controlled inputs on the server.
+
+Keep route files in `src/app/` focused on routing and page composition.
+
+## 5. Data access and persistence
+
+Prisma is the application's ORM.
+
+### Ownership
+
+Each feature owns its database queries and mutations.
+
+- `features/tickets/server/`: ticket, comment and history data access.
+- `features/users/server/`: user data access.
+- `features/categories/server/`: category data access.
+- `lib/db/`: shared Prisma client and database infrastructure.
+
+Do not introduce a centralized repository layer.
+
+Do not access Prisma directly from React components.
+
+### Database operations
+
+- Use transactions when a business operation requires multiple writes to succeed or fail together.
+- Record important ticket changes in the ticket history.
+- Avoid transactions for ordinary reads unless there is a demonstrated consistency requirement.
+- Keep database implementation details inside server-side feature modules.
+
+## 6. Authentication and authorization
+
+Authentication and authorization are distinct responsibilities.
+
+- Authentication identifies the current user and establishes their session.
+- Authorization determines which operations the user may perform.
+
+Authentication configuration and shared authorization policies belong in `src/lib/auth/`.
+
+Feature-specific authentication interfaces and validation belong in `src/features/auth/`.
+
+### Roles
+
+The application defines three roles:
+
+- `USER`
+- `TECHNICIAN`
+- `ADMIN`
+
+### Authorization rules
+
+#### USER
+
+- Create tickets.
+- View their own tickets.
+- Comment on their own tickets.
+- Cannot change ticket status.
+- Cannot view other users' tickets.
+- Cannot assign tickets.
+- Cannot manage users or categories.
+
+#### TECHNICIAN
+
+- Create tickets.
+- View all tickets.
+- Comment on all tickets.
+- Change ticket status, subject to business rules.
+- Assign tickets to themselves.
+- Cannot assign tickets to another technician.
+- Cannot manage users or categories.
+- Access the global dashboard.
+
+#### ADMIN
+
+- Create and view all tickets.
+- Comment on all tickets.
+- Change ticket status.
+- Assign and reassign tickets.
+- Manage users and categories.
+- Access the global dashboard.
+
+### Security requirements
+
+- Enforce authorization on every protected server operation.
+- Never rely on hidden buttons or client-side checks as security controls.
+- Check resource ownership for user-specific operations.
+- Validate the current ticket state before executing state-changing operations.
+- Test both unauthorized and forbidden access.
+
+## 7. Business rules and error handling
+
+Business rules belong to their owning feature.
+
+Use typed business exceptions for identifiable business failures.
+
+Examples:
+
+- `TicketNotFoundError`
+- `TicketAlreadyClosedError`
+- `TicketAssignmentError`
+- `UserNotFoundError`
+
+Translate these errors at application entry points, such as Server Actions and Route Handlers.
+
+Distinguish the following categories:
+
+- Validation errors.
+- Business errors.
+- Authorization errors.
+- Infrastructure errors.
+
+Never expose raw database errors, stack traces, secrets or internal technical messages to users.
+
+User-facing messages must be understandable and written in French.
+
+Technical logs and error identifiers remain in English.
+
+## 8. Application use cases
+
+`src/server/use-cases/` contains workflows that coordinate multiple features.
+
+Use cases may:
+
+- Coordinate operations between feature public interfaces.
+- Define the application-level execution sequence.
+- Ensure that a multi-feature operation follows a consistent workflow.
+
+Use cases must not:
+
+- Replace feature business rules.
+- Become a centralized database access layer.
+- Duplicate validation or authorization policies.
+- Become a general-purpose service collection without clear responsibilities.
+
+## 9. Validation
+
+Use Zod for validation at system boundaries.
+
+Validate:
+
+- Form submissions.
+- Server Action inputs.
+- Route Handler inputs.
+- External data entering the application.
+
+Keep validation schemas close to the feature that owns the relevant data or operation.
+
+Do not trust client-side validation alone.
+
+## 10. Testing strategy
+
+### Unit tests
+
+Use Vitest for isolated business logic, utilities and validation schemas.
+
+Place unit tests close to the tested source files.
+
+Naming convention:
+
+- `*.test.ts`
+- `*.test.tsx`
+
+### Integration tests
+
+Use an isolated PostgreSQL test database for tests involving persistence and database behavior.
+
+Test important feature operations and their authorization rules.
+
+### Component tests
+
+Use React Testing Library for components whose behavior or interaction requires testing.
+
+### End-to-end tests
+
+Use Playwright.
+
+Store E2E tests in the root `e2e/` directory.
+
+Prioritize critical user journeys:
+
+- Authentication.
+- Ticket creation.
+- Ticket consultation.
+- Ticket comments.
+- Ticket assignment.
+- Status changes.
+- User and category administration.
+- Forbidden access attempts.
+
+Tests must verify actual behavior rather than implementation details.
+
+## 11. Code quality
+
+- Keep TypeScript strict.
+- Avoid `any`; use explicit types or safe alternatives.
+- Prefer inferred types when they remain clear.
+- Avoid unnecessary abstractions and premature generalization.
+- Keep functions and components focused.
+- Handle errors explicitly.
+- Remove dead code and unused dependencies.
+- Do not suppress lint or TypeScript errors without a documented reason.
+
+Use the `@/*` alias for imports from `src/`.
+
+## 12. Git conventions
+
+Use Conventional Commits.
+
+Examples:
+
+- `chore(config): configure project conventions`
+- `feat(tickets): add ticket creation`
+- `fix(auth): prevent unauthorized access`
+- `test(tickets): cover ticket assignment rules`
+- `docs(architecture): document feature boundaries`
+
+Keep commits small and focused.
+
+Create a commit after each validated implementation milestone.
+
+Do not combine unrelated dependency groups or implementation changes into one commit.
+
+## 13. Dependency management
+
+- Use pnpm as the package manager.
+- Keep the lockfile synchronized with dependency changes.
+- Install dependencies in logical groups.
+- Validate the application after each dependency group.
+- Avoid adding packages when native platform capabilities are sufficient.
+- Do not upgrade unrelated dependencies as part of an implementation task.
+
+## 14. Validation before completion
+
+Before considering an implementation milestone complete, run the relevant checks.
+
+At minimum, when applicable:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+For E2E milestones:
+
+```bash
+pnpm test:e2e
+```
+
+Review the Git diff and ensure that no unintended files or changes are included.
+
+Never report a check as successful unless it has actually been executed successfully.
+
+## 15. Development workflow
+
+For each implementation milestone:
+
+1. Inspect the existing code and relevant project documentation.
+2. Identify the scope and expected behavior.
+3. Define the files that need to change.
+4. Implement only the approved scope.
+5. Add or update tests.
+6. Run the relevant validation commands.
+7. Review the changes.
+8. Create a focused Conventional Commit.
+9. Confirm the resulting Git state.
+
+Do not skip validation or commit steps.
+
+## 16. Framework documentation
+
+This project uses a recent Next.js version.
+
+Before implementing Next.js-specific features, consult the documentation installed with the actual project version.
+
+Do not assume that conventions from older Next.js versions still apply.
+
+Preserve framework-generated instructions and files unless there is a documented reason to change them.
