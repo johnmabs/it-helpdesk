@@ -1,8 +1,288 @@
 generator client {
-    provider = "prisma-client"
-    output   = "../generated/prisma"
+  provider = "prisma-client"
+  output   = "../generated/prisma"
 }
 
 datasource db {
-    provider = "postgresql"
+  provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  USER
+  TECHNICIAN
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+}
+
+enum TicketStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum AccountTokenType {
+  INVITATION
+  PASSWORD_RESET
+}
+
+enum TicketEventType {
+  CREATED
+  ASSIGNED
+  REASSIGNED
+  UNASSIGNED
+  STATUS_CHANGED
+  PRIORITY_CHANGED
+  CATEGORY_CHANGED
+  CONTENT_UPDATED
+  RESOLUTION_REFUSED
+  RESOLUTION_CONFIRMED
+  CLOSED_BY_ADMIN
+  REOPENED
+  CANCELLED
+}
+
+enum SecurityEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGOUT
+  PASSWORD_RESET
+  PASSWORD_CHANGED
+  ACCOUNT_CREATED
+  ACCOUNT_DISABLED
+  ACCOUNT_REACTIVATED
+  ROLE_CHANGED
+  EMAIL_CHANGED
+  SESSION_EXPIRED
+  SESSION_REVOKED
+  SECURITY_SETTINGS_CHANGED
+}
+
+// -----------------------------------------------------------------------------
+// Identity and access
+// -----------------------------------------------------------------------------
+
+model User {
+  id              String        @id @default(uuid()) @db.Uuid
+  fullName        String
+  email           String        @unique
+  passwordHash    String?
+  phone           String?
+  role            UserRole      @default(USER)
+  status          AccountStatus @default(PENDING)
+  emailVerifiedAt DateTime?     @db.Timestamptz(3)
+  lastLoginAt     DateTime?     @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  sessions      Session[]
+  accountTokens AccountToken[]
+
+  requestedTickets Ticket[]            @relation("TicketRequester")
+  createdTickets   Ticket[]            @relation("TicketCreator")
+  assignedTickets  Ticket[]            @relation("TicketCurrentAssignee")
+  assignments      AssignmentHistory[] @relation("AssignmentTechnician")
+  assignedBy       AssignmentHistory[] @relation("AssignmentActor")
+
+  ticketHistory TicketHistory[] @relation("TicketHistoryActor")
+  comments      Comment[]       @relation("CommentAuthor")
+  attachments   Attachment[]    @relation("AttachmentUploader")
+  securityLogs  SecurityLog[]
+
+  @@index([status, role])
+}
+
+model Session {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @db.Uuid
+  tokenHash      String    @unique
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  lastActivityAt DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime  @db.Timestamptz(3)
+  revokedAt      DateTime? @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AccountToken {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  tokenHash String           @unique
+  type      AccountTokenType
+  createdAt DateTime         @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime         @db.Timestamptz(3)
+  usedAt    DateTime?        @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+}
+
+model Category {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  tickets Ticket[]
+
+  @@index([isActive, name])
+}
+
+model Ticket {
+  id                String       @id @default(uuid()) @db.Uuid
+  reference         String       @unique
+  title             String
+  description       String       @db.Text
+  status            TicketStatus @default(OPEN)
+  priority          Priority     @default(MEDIUM)
+  requesterId       String       @db.Uuid
+  createdById       String       @db.Uuid
+  categoryId        String       @db.Uuid
+  currentAssigneeId String?      @db.Uuid
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  requester User  @relation("TicketRequester", fields: [requesterId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator   User  @relation("TicketCreator", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignee  User? @relation("TicketCurrentAssignee", fields: [currentAssigneeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  assignments AssignmentHistory[]
+
+  history     TicketHistory[]
+  comments    Comment[]
+  attachments Attachment[]
+
+  @@index([requesterId, createdAt])
+  @@index([createdById])
+  @@index([currentAssigneeId, status])
+  @@index([categoryId, status])
+  @@index([status, priority, createdAt])
+}
+
+model AssignmentHistory {
+  id           String    @id @default(uuid()) @db.Uuid
+  ticketId     String    @db.Uuid
+  technicianId String    @db.Uuid
+  assignedById String    @db.Uuid
+  assignedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  endedAt      DateTime? @db.Timestamptz(3)
+  reason       String?
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  technician User @relation("AssignmentTechnician", fields: [technicianId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy User @relation("AssignmentActor", fields: [assignedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ticketId, assignedAt])
+  @@index([technicianId, endedAt])
+  @@index([assignedById])
+}
+
+model TicketHistory {
+  id          String          @id @default(uuid()) @db.Uuid
+  ticketId    String          @db.Uuid
+  actorId     String          @db.Uuid
+  eventType   TicketEventType
+  description String?
+  oldValue    Json?           @db.JsonB
+  newValue    Json?           @db.JsonB
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor  User   @relation("TicketHistoryActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(uuid()) @db.Uuid
+  ticketId  String   @db.Uuid
+  authorId  String   @db.Uuid
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  ticket      Ticket            @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author      User              @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revisions   CommentRevision[]
+  attachments Attachment[]
+
+  @@unique([id, ticketId])
+  @@index([ticketId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model CommentRevision {
+  id        String   @id @default(uuid()) @db.Uuid
+  commentId String   @db.Uuid
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([commentId, createdAt])
+}
+
+model Attachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  ticketId     String   @db.Uuid
+  commentId    String?  @db.Uuid
+  uploadedById String   @db.Uuid
+  originalName String
+  storageKey   String   @unique
+  mimeType     String
+  size         Int
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  comment    Comment? @relation(fields: [commentId, ticketId], references: [id, ticketId], onDelete: Restrict, onUpdate: Restrict)
+  uploadedBy User     @relation("AttachmentUploader", fields: [uploadedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ticketId, createdAt])
+  @@index([commentId])
+  @@index([uploadedById, createdAt])
+}
+
+model SecurityLog {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String?           @db.Uuid
+  eventType   SecurityEventType
+  sourceIp    String?
+  description String?
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([createdAt])
 }
