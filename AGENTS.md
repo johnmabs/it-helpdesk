@@ -144,40 +144,44 @@ The application defines three roles:
 
 #### USER
 
-- Create tickets.
-- View their own tickets.
-- Comment on their own tickets.
-- Cannot change ticket status.
-- Cannot view other users' tickets.
+- Create tickets for themselves.
+- View their own tickets only.
+- Comment on their own tickets, subject to ticket state and business rules.
+- Confirm or refuse ticket resolution.
+- Reopen their own closed tickets with a public justification.
 - Cannot assign tickets.
 - Cannot manage users or categories.
 
 #### TECHNICIAN
 
-- Create tickets.
-- View all tickets.
-- Comment on all tickets.
-- Change ticket status, subject to business rules.
-- Assign tickets to themselves.
-- Cannot assign tickets to another technician.
+- View tickets currently assigned to them.
+- Process tickets assigned to them, subject to ticket state and business rules.
+- Change ticket status and priority where permitted.
+- Comment on tickets assigned to them, subject to ticket state.
+- Retain read-only access to tickets they last handled when they are closed or cancelled, subject to assignment history.
+- Cannot create tickets.
+- Cannot assign or reassign tickets.
+- Cannot view tickets assigned to other technicians.
 - Cannot manage users or categories.
-- Access the global dashboard.
 
 #### ADMIN
 
-- Create and view all tickets.
-- Comment on all tickets.
-- Change ticket status.
-- Assign and reassign tickets.
-- Manage users and categories.
+- View all tickets.
+- Create tickets on behalf of existing active users.
+- Assign and reassign tickets to active technicians.
+- Manage ticket categories.
+- Manage user accounts and roles.
 - Access the global dashboard.
+- Perform exceptional ticket operations where explicitly permitted by business rules.
 
 ### Security requirements
 
 - Enforce authorization on every protected server operation.
 - Never rely on hidden buttons or client-side checks as security controls.
-- Check resource ownership for user-specific operations.
-- Validate the current ticket state before executing state-changing operations.
+- Check resource ownership and current assignment for ticket-specific operations.
+- Check the current ticket state before executing state-changing operations.
+- Revoke a technician's operational access immediately after reassignment.
+- Preserve read-only access to terminal tickets only under the defined historical assignment rules.
 - Test both unauthorized and forbidden access.
 
 ## 7. Business rules and error handling
