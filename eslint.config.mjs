@@ -34,9 +34,17 @@ const eslintConfig = defineConfig([
           pattern: "src/components/layout",
         },
         {
+          type: "db-infrastructure",
+          pattern: "src/lib/db",
+        },
+        {
           type: "shared-lib",
           pattern: "src/lib/*",
           capture: ["moduleName"],
+        },
+        {
+          type: "server-repositories",
+          pattern: "src/server/repositories",
         },
         {
           type: "server-use-cases",
@@ -57,61 +65,179 @@ const eslintConfig = defineConfig([
       "boundaries/dependencies": [
         "error",
         {
-          default: "allow",
+          default: "disallow",
 
           policies: [
-            // A feature may access another feature only
-            // through its public.ts entry point.
+            // Application entry points orchestrate the presentation
+            // and delegate business operations to use cases.
             {
               from: {
-                element: {
-                  type: "feature",
+                element: { type: "app" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: [
+                      "server-use-cases",
+                      "shared-ui",
+                      "shared-layout",
+                      "shared-lib",
+                      "shared-types",
+                    ],
+                  },
                 },
               },
-              disallow: {
+            },
+
+            // Application entry points may import features only through public.ts.
+            {
+              from: {
+                element: { type: "app" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: "feature",
+                    fileInternalPath: "public.ts",
+                  },
+                },
+              },
+            },
+
+            // Features may use shared presentation and utility modules.
+            {
+              from: {
+                element: { type: "feature" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: [
+                      "shared-ui",
+                      "shared-layout",
+                      "shared-lib",
+                      "shared-types",
+                    ],
+                  },
+                },
+              },
+            },
+
+            // Cross-feature imports must use the public entry point.
+            {
+              from: {
+                element: { type: "feature" },
+              },
+              allow: {
                 to: {
                   element: {
                     type: "feature",
                     captured: {
                       featureName: "!{{ from.element.captured.featureName }}",
                     },
-                    fileInternalPath: "!public.ts",
+                    fileInternalPath: "public.ts",
                   },
                 },
               },
             },
 
-            // Application routes and cross-feature use cases
-            // may access features only through public.ts.
+            // Repositories own database access.
             {
               from: {
-                element: {
-                  type: ["app", "server-use-cases"],
-                },
+                element: { type: "server-repositories" },
               },
-              disallow: {
+              allow: {
                 to: {
                   element: {
-                    type: "feature",
-                    fileInternalPath: "!public.ts",
+                    type: ["db-infrastructure", "shared-lib", "shared-types"],
                   },
                 },
               },
             },
 
-            // Shared UI and layout must remain business-agnostic
-            // and must not depend on server-side modules.
+            // Use cases orchestrate repositories and business services.
             {
               from: {
-                element: {
-                  type: ["shared-ui", "shared-layout"],
-                },
+                element: { type: "server-use-cases" },
               },
-              disallow: {
+              allow: {
                 to: {
                   element: {
-                    type: ["feature", "server-use-cases", "server-services"],
+                    type: [
+                      "server-repositories",
+                      "server-services",
+                      "shared-lib",
+                      "shared-types",
+                    ],
                   },
+                },
+              },
+            },
+
+            // Domain services remain independent of persistence.
+            {
+              from: {
+                element: { type: "server-services" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: ["shared-lib", "shared-types"],
+                  },
+                },
+              },
+            },
+
+            // Shared layout may compose shared UI components.
+            {
+              from: {
+                element: { type: "shared-layout" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: ["shared-ui", "shared-lib", "shared-types"],
+                  },
+                },
+              },
+            },
+
+            // Shared UI stays independent of business features.
+            {
+              from: {
+                element: { type: "shared-ui" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: ["shared-lib", "shared-types"],
+                  },
+                },
+              },
+            },
+
+            // Database infrastructure may use shared low-level utilities.
+            {
+              from: {
+                element: { type: "db-infrastructure" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: ["shared-lib", "shared-types"],
+                  },
+                },
+              },
+            },
+
+            // Shared libraries may depend on shared types.
+            {
+              from: {
+                element: { type: "shared-lib" },
+              },
+              allow: {
+                to: {
+                  element: { type: "shared-types" },
                 },
               },
             },
@@ -121,7 +247,6 @@ const eslintConfig = defineConfig([
     },
   },
 
-  // Override default ignores of eslint-config-next.
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
 ]);
 
