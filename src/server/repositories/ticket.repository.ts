@@ -1,5 +1,7 @@
 import "server-only";
 
+import type { PrismaClientOrTransaction } from "./repository.types";
+
 import {
   Prisma,
   type Priority,
@@ -292,171 +294,179 @@ function isReferenceUniqueViolation(error: unknown): boolean {
   return typeof target === "string" && target.includes("reference");
 }
 
-export const ticketRepository = {
-  async findById(id: string): Promise<TicketDetailRecord | null> {
-    try {
-      return await prisma.ticket.findUnique({
-        where: { id },
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      throw new TicketRepositoryError("Failed to retrieve ticket by id.", {
-        cause: error,
-      });
-    }
-  },
+export function createTicketRepository(
+  client: PrismaClientOrTransaction = prisma,
+) {
+  return {
+    async findById(id: string): Promise<TicketDetailRecord | null> {
+      try {
+        return await client.ticket.findUnique({
+          where: { id },
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        throw new TicketRepositoryError("Failed to retrieve ticket by id.", {
+          cause: error,
+        });
+      }
+    },
 
-  async findByReference(reference: string): Promise<TicketDetailRecord | null> {
-    try {
-      return await prisma.ticket.findUnique({
-        where: { reference },
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      throw new TicketRepositoryError(
-        "Failed to retrieve ticket by reference.",
-        { cause: error },
+    async findByReference(
+      reference: string,
+    ): Promise<TicketDetailRecord | null> {
+      try {
+        return await client.ticket.findUnique({
+          where: { reference },
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        throw new TicketRepositoryError(
+          "Failed to retrieve ticket by reference.",
+          { cause: error },
+        );
+      }
+    },
+
+    async findMany(filters: TicketFilters = {}): Promise<TicketListResult> {
+      const { page, pageSize } = resolvePagination(
+        filters.page,
+        filters.pageSize,
       );
-    }
-  },
 
-  async findMany(filters: TicketFilters = {}): Promise<TicketListResult> {
-    const { page, pageSize } = resolvePagination(
-      filters.page,
-      filters.pageSize,
-    );
+      validateTicketDateFilters(filters);
 
-    validateTicketDateFilters(filters);
+      const where = buildTicketWhere(filters);
+      const skip = (page - 1) * pageSize;
 
-    const where = buildTicketWhere(filters);
-    const skip = (page - 1) * pageSize;
+      try {
+        const [items, total] = await Promise.all([
+          client.ticket.findMany({
+            where,
+            select: ticketListItemSelect,
+            orderBy: {
+              createdAt: "desc",
+            },
+            skip,
+            take: pageSize,
+          }),
+          client.ticket.count({ where }),
+        ]);
 
-    try {
-      const [items, total] = await Promise.all([
-        prisma.ticket.findMany({
-          where,
-          select: ticketListItemSelect,
-          orderBy: {
-            createdAt: "desc",
+        return {
+          items,
+          total,
+          page,
+          pageSize,
+          totalPages: Math.ceil(total / pageSize),
+        };
+      } catch (error) {
+        throw new TicketRepositoryError("Failed to retrieve tickets.", {
+          cause: error,
+        });
+      }
+    },
+
+    async create(data: CreateTicketData): Promise<TicketDetailRecord> {
+      try {
+        return await client.ticket.create({
+          data: {
+            reference: data.reference,
+            title: data.title,
+            description: data.description,
+            priority: data.priority,
+            requesterId: data.requesterId,
+            createdById: data.createdById,
+            categoryId: data.categoryId,
           },
-          skip,
-          take: pageSize,
-        }),
-        prisma.ticket.count({ where }),
-      ]);
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        if (isReferenceUniqueViolation(error)) {
+          throw new TicketReferenceAlreadyExistsError();
+        }
 
-      return {
-        items,
-        total,
-        page,
-        pageSize,
-        totalPages: Math.ceil(total / pageSize),
-      };
-    } catch (error) {
-      throw new TicketRepositoryError("Failed to retrieve tickets.", {
-        cause: error,
-      });
-    }
-  },
-
-  async create(data: CreateTicketData): Promise<TicketDetailRecord> {
-    try {
-      return await prisma.ticket.create({
-        data: {
-          reference: data.reference,
-          title: data.title,
-          description: data.description,
-          priority: data.priority,
-          requesterId: data.requesterId,
-          createdById: data.createdById,
-          categoryId: data.categoryId,
-        },
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      if (isReferenceUniqueViolation(error)) {
-        throw new TicketReferenceAlreadyExistsError();
+        throw new TicketRepositoryError("Failed to create ticket.", {
+          cause: error,
+        });
       }
+    },
 
-      throw new TicketRepositoryError("Failed to create ticket.", {
-        cause: error,
-      });
-    }
-  },
+    async update(
+      id: string,
+      data: UpdateTicketData,
+    ): Promise<TicketDetailRecord> {
+      validateUpdateTicketData(data);
 
-  async update(
-    id: string,
-    data: UpdateTicketData,
-  ): Promise<TicketDetailRecord> {
-    validateUpdateTicketData(data);
+      try {
+        return await client.ticket.update({
+          where: { id },
+          data,
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+        ) {
+          throw new TicketNotFoundError(id);
+        }
 
-    try {
-      return await prisma.ticket.update({
-        where: { id },
-        data,
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2025"
-      ) {
-        throw new TicketNotFoundError(id);
+        throw new TicketRepositoryError("Failed to update ticket.", {
+          cause: error,
+        });
       }
+    },
 
-      throw new TicketRepositoryError("Failed to update ticket.", {
-        cause: error,
-      });
-    }
-  },
+    async updateStatus(
+      id: string,
+      status: TicketStatus,
+    ): Promise<TicketDetailRecord> {
+      try {
+        return await client.ticket.update({
+          where: { id },
+          data: { status },
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+        ) {
+          throw new TicketNotFoundError(id);
+        }
 
-  async updateStatus(
-    id: string,
-    status: TicketStatus,
-  ): Promise<TicketDetailRecord> {
-    try {
-      return await prisma.ticket.update({
-        where: { id },
-        data: { status },
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2025"
-      ) {
-        throw new TicketNotFoundError(id);
+        throw new TicketRepositoryError("Failed to update ticket status.", {
+          cause: error,
+        });
       }
+    },
 
-      throw new TicketRepositoryError("Failed to update ticket status.", {
-        cause: error,
-      });
-    }
-  },
+    async updateAssignee(
+      id: string,
+      assigneeId: string | null,
+    ): Promise<TicketDetailRecord> {
+      try {
+        return await client.ticket.update({
+          where: { id },
+          data: {
+            currentAssigneeId: assigneeId,
+          },
+          select: ticketDetailSelect,
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2025"
+        ) {
+          throw new TicketNotFoundError(id);
+        }
 
-  async updateAssignee(
-    id: string,
-    assigneeId: string | null,
-  ): Promise<TicketDetailRecord> {
-    try {
-      return await prisma.ticket.update({
-        where: { id },
-        data: {
-          currentAssigneeId: assigneeId,
-        },
-        select: ticketDetailSelect,
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2025"
-      ) {
-        throw new TicketNotFoundError(id);
+        throw new TicketRepositoryError("Failed to update ticket assignee.", {
+          cause: error,
+        });
       }
+    },
+  };
+}
 
-      throw new TicketRepositoryError("Failed to update ticket assignee.", {
-        cause: error,
-      });
-    }
-  },
-};
+export const ticketRepository = createTicketRepository();
