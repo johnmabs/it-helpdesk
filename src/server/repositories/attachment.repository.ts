@@ -22,6 +22,13 @@ export type CreateAttachmentData = {
   size: number;
 };
 
+export type AttachManyToCommentData = {
+  ids: string[];
+  ticketId: string;
+  commentId: string;
+  uploadedById: string;
+};
+
 const attachmentSelect = {
   id: true,
   ticketId: true,
@@ -60,7 +67,7 @@ function isStorageKeyUniqueViolation(
 
 function mapPersistenceError(
   error: unknown,
-  operation: "read" | "create" | "delete",
+  operation: "read" | "create" | "update" | "delete",
   id?: string,
 ): never {
   if (
@@ -146,6 +153,30 @@ export function createAttachmentRepository(
         });
       } catch (error) {
         mapPersistenceError(error, "create");
+      }
+    },
+
+    async attachManyToComment(data: AttachManyToCommentData): Promise<number> {
+      if (data.ids.length === 0) {
+        return 0;
+      }
+
+      try {
+        const result = await client.attachment.updateMany({
+          where: {
+            id: { in: data.ids },
+            ticketId: data.ticketId,
+            uploadedById: data.uploadedById,
+            commentId: null,
+          },
+          data: {
+            commentId: data.commentId,
+          },
+        });
+
+        return result.count;
+      } catch (error) {
+        mapPersistenceError(error, "update");
       }
     },
 

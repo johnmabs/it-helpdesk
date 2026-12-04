@@ -4,6 +4,7 @@ const prismaMocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   findMany: vi.fn(),
   create: vi.fn(),
+  updateMany: vi.fn(),
   delete: vi.fn(),
   deleteMany: vi.fn(),
 }));
@@ -226,6 +227,61 @@ describe("attachmentRepository", () => {
     });
   });
 
+  describe("attachManyToComment", () => {
+    const data = {
+      ids: ["attachment-123", "attachment-456"],
+      ticketId: "ticket-123",
+      commentId: "comment-123",
+      uploadedById: "user-123",
+    };
+
+    it("attaches eligible attachments to a comment", async () => {
+      prismaMocks.updateMany.mockResolvedValue({ count: 2 });
+
+      const result = await attachmentRepository.attachManyToComment(data);
+
+      expect(result).toBe(2);
+      expect(prismaMocks.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: data.ids },
+          ticketId: data.ticketId,
+          uploadedById: data.uploadedById,
+          commentId: null,
+        },
+        data: {
+          commentId: data.commentId,
+        },
+      });
+    });
+
+    it("returns zero when no attachments are supplied", async () => {
+      await expect(
+        attachmentRepository.attachManyToComment({
+          ...data,
+          ids: [],
+        }),
+      ).resolves.toBe(0);
+
+      expect(prismaMocks.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("returns the number of attachments actually attached", async () => {
+      prismaMocks.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(
+        attachmentRepository.attachManyToComment(data),
+      ).resolves.toBe(1);
+    });
+
+    it("wraps unexpected persistence errors", async () => {
+      prismaMocks.updateMany.mockRejectedValue(new Error("Database error"));
+
+      await expect(
+        attachmentRepository.attachManyToComment(data),
+      ).rejects.toBeInstanceOf(AttachmentRepositoryError);
+    });
+  });
+
   describe("delete", () => {
     it("deletes an attachment by its identifier", async () => {
       prismaMocks.delete.mockResolvedValue(attachment);
@@ -292,6 +348,7 @@ describe("attachmentRepository", () => {
         findUnique: vi.fn().mockResolvedValue(attachment),
         findMany: vi.fn(),
         create: vi.fn(),
+        updateMany: vi.fn(),
         delete: vi.fn(),
         deleteMany: vi.fn(),
       };
