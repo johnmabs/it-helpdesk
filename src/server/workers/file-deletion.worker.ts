@@ -38,7 +38,7 @@ export type FileDeletionWorkerResult =
 
 type FileDeletionWorkerOptions = {
   jobRepository?: FileDeletionJobRepository;
-  storageService: AttachmentStorageService;
+  storageService: Pick<AttachmentStorageService, "delete">;
   retryPolicy?: FileDeletionRetryPolicy;
   createWorkerId?: () => string;
   createTimeoutSignal?: (timeoutMs: number) => AbortSignal;

@@ -52,7 +52,7 @@ const timeoutSignal = new AbortController().signal;
 
 describe("fileDeletionWorker", () => {
   let jobRepository: FileDeletionJobRepository;
-  let storageService: AttachmentStorageService;
+  let storageService: Pick<AttachmentStorageService, "delete">;
   let retryPolicy: FileDeletionRetryPolicy;
 
   beforeEach(() => {
