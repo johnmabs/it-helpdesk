@@ -2,176 +2,295 @@
 
 ## 1. Purpose
 
-This document defines the reference application structure for IT Helpdesk.
+This document defines the reference application architecture for IT Helpdesk.
 
-Its purpose is to maintain clear responsibilities, limit coupling, and provide
-a structure that can evolve with the application without introducing
-unnecessary complexity.
+The application follows a feature-based architecture combined with a layered server-side architecture.
+
+Its purpose is to:
+
+- Maintain clear separation of responsibilities.
+- Limit coupling between application modules.
+- Enforce server-side security boundaries.
+- Improve testability and maintainability.
+- Support progressive evolution without unnecessary complexity.
 
 ## 2. Reference Structure
 
 ```text
 src/
 ├── app/
-│   ├── (auth)/
-│   ├── (dashboard)/
-│   ├── api/
-│   ├── layout.tsx
-│   ├── page.tsx
-│   └── globals.css
-│
+├── components/
+│   ├── layout/
+│   └── ui/
 ├── features/
 │   └── <feature-name>/
-│
-├── components/
-│   ├── ui/
-│   └── layout/
-│
-├── server/
-│   ├── use-cases/
-│   └── services/
-│
 ├── lib/
-│   ├── utils/
-│   └── constants/
-│
+│   ├── constants/
+│   ├── db/
+│   └── utils/
+├── server/
+│   ├── repositories/
+│   ├── services/
+│   ├── use-cases/
+│   └── workers/
 └── types/
 ```
 
-The e2e/, prisma/, configuration files, and project documentation
-remain at the repository root.
+The `e2e/`, `prisma/`, configuration files, and project documentation remain outside `src/`.
 
-Feature-specific directories are created only when their implementation begins.
-No fixed internal structure is imposed on every feature.
+Directories and modules are created only when justified by concrete implementation needs.
 
 ## 3. Directory Responsibilities
 
 ### `app/`
 
-Responsible for Next.js routing, route layouts, pages, API endpoints,
-and composition of application screens.
+Contains Next.js application entry points, including:
 
-It must not contain business logic. When a route needs a feature capability,
-it should use that feature's public interface.
+- Routes and pages.
+- Route layouts.
+- Route Handlers.
+- Application screen composition.
+
+Application entry points delegate business operations to application use cases.
+
+They must not implement persistence operations or business workflows directly.
 
 ### `features/`
 
-Contains business capabilities organized by feature.
+Contains functionality-specific presentation modules and supporting logic.
 
-Each feature owns its business rules, internal implementation, validation,
-data access, and feature-specific tests.
+The main application features are:
+
+- `auth`
+- `tickets`
+- `users`
+- `categories`
+- `dashboard`
 
 A feature may contain the following directories when justified:
 
 - `components/`: feature-specific UI components.
 - `hooks/`: feature-specific React hooks.
-- `schemas/`: validation schemas.
-- `server/`: server-side business services, queries, and mutations.
+- `schemas/`: feature-specific validation schemas.
 - `types/`: feature-specific types.
-- `utils/`: utilities used only by that feature.
-- `public.ts`: explicit public interface, created only when another
-  application area needs to consume the feature.
+- `utils/`: feature-specific utilities.
+- `public.ts`: explicit public interface.
 
 No fixed internal directory structure is imposed on every feature.
+
+Server-side persistence and application workflows belong to their respective server-side layers.
+
+Features must not directly import another feature's internal implementation.
 
 ### `components/ui/`
 
 Contains generic and reusable UI primitives.
 
-Components in this directory must not depend on IT Helpdesk business features
-or server-side application services.
+These components must remain independent of business features and server-side application services.
 
 ### `components/layout/`
 
-Contains reusable application layout components such as navigation,
-sidebar, header, and structural elements.
+Contains reusable application layout components, including navigation, headers, sidebars, and structural elements.
 
-These components must remain independent of feature implementation details
-and server-side application services.
+Layout components must remain independent of feature implementation details and server-side application services.
 
-### `server/use-cases/`
+### `server/repositories/`
 
-Contains application use cases that orchestrate operations across
-multiple features or implement cross-feature workflows.
+Contains application repositories responsible for data access and persistence.
 
-Use cases coordinate feature public interfaces. They do not own
-feature-specific business rules or database access.
+Repositories:
+
+- Encapsulate database queries and mutations.
+- Use the shared database infrastructure.
+- Expose explicit persistence contracts.
+- Translate identifiable persistence errors.
+- Support transaction-scoped database clients when required.
+- Return only the data required by their consumers.
+
+Repositories must not orchestrate business workflows or depend on services, use cases, or workers.
 
 ### `server/services/`
 
-Contains shared server-side technical services and infrastructure
-capabilities used across the application.
+Contains server-side business logic and technical capabilities that operate independently of repositories.
 
-Feature-specific business services and data access remain inside
-the owning feature's `server/` directory.
+Examples include:
+
+- Password hashing.
+- Session token generation and validation.
+- Attachment validation.
+- Archive inspection.
+- File storage operations.
+
+Services:
+
+- Encapsulate focused and reusable responsibilities.
+- Remain independent of repositories and database infrastructure.
+- Must not depend on application use cases or workers.
+- Must not depend on presentation modules.
+
+Technical services may interact with external infrastructure when required by their responsibilities.
+
+### `server/use-cases/`
+
+Contains application workflows that implement business operations.
+
+Use cases:
+
+- Coordinate repositories and services.
+- Enforce business rules applicable to the operation.
+- Enforce server-side authorization.
+- Coordinate transactional operations when required.
+- Define application-level execution sequences.
+- Return application results without exposing unnecessary persistence details.
+
+Use cases must not implement database queries directly or depend on presentation modules.
+
+### `server/workers/`
+
+Contains background processing components and asynchronous application workflows.
+
+Workers:
+
+- Coordinate repositories and services.
+- Execute background operations.
+- Manage retries and processing failures when applicable.
+- Remain independent of presentation modules and application use cases.
+
+Workers must not access database infrastructure directly.
 
 ### `lib/`
 
-Contains shared technical modules that are not owned by a business feature.
+Contains shared technical modules that are not owned by a specific business feature.
 
+- `db/`: shared Prisma client and database infrastructure.
 - `utils/`: generic utilities independent of business domains.
 - `constants/`: constants genuinely shared across the application.
-- `auth/`: shared authentication configuration and authorization policies,
-  when implemented.
-- `db/`: shared database infrastructure, including the Prisma client,
-  when implemented.
+
+Additional shared modules may be introduced when their responsibilities are clearly established.
 
 ### `types/`
 
 Contains globally shared types.
 
-Feature-specific types remain inside their respective feature.
+Types specific to a repository, service, use case, worker, or feature should remain close to their owning module unless sharing is justified.
 
 ## 4. Architectural Dependency Rules
 
-1. Features must not directly import implementation details from other features.
-2. Cross-feature access must use an explicit public interface exposed by the
-   owning feature through `public.ts`.
-3. A feature must not import another feature's internal components, services,
-   schemas, utilities, or data-access modules.
-4. Multi-feature workflows must be coordinated through
-   `src/server/use-cases/`.
-5. Business rules remain inside their owning feature.
-6. Generic UI components must not depend on business features.
-7. Shared layout components must not depend on feature implementation details.
-8. Server-side modules must not be imported into client-side modules.
-9. Shared code must be extracted only when its shared responsibility is clear.
-10. Directory creation must be driven by actual implementation needs.
+### 4.1. Server-side Dependencies
 
-These boundaries are enforced where applicable by ESLint using
-`eslint-plugin-boundaries`.
+```text
+Application entry points
+           |
+           v
+       Use cases
+        /     \
+       v       v
+   Services  Repositories
+                  |
+                  v
+          DB Infrastructure
+
+
+        Workers
+        /     \
+       v       v
+   Services  Repositories
+```
+
+The following table defines the allowed dependencies between the main server-side layers.
+
+| Source            | Use cases | Services | Repositories | Workers | DB infrastructure |
+| ----------------- | --------- | -------- | ------------ | ------- | ----------------- |
+| App               | Allowed   | Denied   | Denied       | Denied  | Denied            |
+| Use cases         | —         | Allowed  | Allowed      | Denied  | Denied            |
+| Services          | Denied    | —        | Denied       | Denied  | Denied            |
+| Repositories      | Denied    | Denied   | —            | Denied  | Allowed           |
+| Workers           | Denied    | Allowed  | Allowed      | —       | Denied            |
+| DB infrastructure | Denied    | Denied   | Denied       | Denied  | —                 |
+
+Dependencies within the same layer and dependencies on shared modules are not represented in this table.
+
+Transaction coordination must preserve repository ownership of database operations.
+
+### 4.2. Presentation and Feature Dependencies
+
+- Application entry points may consume feature public interfaces.
+- Application entry points may delegate business operations to application use cases.
+- Features must not directly import another feature's internal implementation.
+- Cross-feature imports must use explicit public interfaces exposed through `public.ts`.
+- Features may consume shared presentation and utility modules.
+- Generic UI components must remain independent of business features.
+- Shared layout components must remain independent of feature implementation details.
+- Presentation modules must not access repositories or database infrastructure directly.
+
+Feature-to-use-case integration boundaries will be defined when the corresponding server-side entry points are implemented.
+
+### 4.3. Shared Dependencies
+
+Shared modules must not depend on business features or server-side application layers.
+
+Shared code must be extracted only when its shared responsibility is clear.
+
+Avoid introducing generic abstractions before a concrete need exists.
+
+### 4.4. Architectural Enforcement
+
+Architectural boundaries are enforced where applicable by ESLint using `eslint-plugin-boundaries`.
+
+Dependencies between declared architectural elements are denied by default unless explicitly allowed.
+
+Changes to dependency rules must be intentional, justified, and reflected in this document.
 
 ## 5. Server and Client Boundaries
 
 - Server Components are the default.
 - Client Components are used only when browser-side interactivity requires them.
-- Database access, server-side business services, and application use cases
-  must remain on the server.
-- Modules that must never be imported into client-side code should import
-  `server-only`.
+- Database access, server-side services, application use cases, and workers must remain on the server.
+- Server-only modules should import `server-only` where appropriate.
 - Prisma must never be imported into client-side code.
-- Server Actions and Route Handlers are application entry points, not
-  substitutes for business services or use cases.
-- Inputs received from clients or external systems must be validated
-  on the server.
+- Server Actions and Route Handlers are application entry points, not substitutes for application use cases.
+- Inputs received from clients or external systems must be validated on the server.
+- Sensitive data and internal persistence details must not be exposed to the client.
+- Authorization must be enforced on the server for every protected operation.
 
 ## 6. Testing Organization
 
 - Unit and component tests remain adjacent to the code under test.
 - Test files use `*.test.ts` or `*.test.tsx`.
+- Repository integration tests use an isolated PostgreSQL test database.
 - End-to-end tests remain in the root `e2e/` directory.
-- Tests must follow the ownership of the feature or module they validate.
+- Tests follow the ownership of the module or feature they validate.
+- Tests prioritize observable behavior, business requirements, and security boundaries.
 
 ## 7. TypeScript Imports
 
 The `@/*` alias maps to `src/*`.
 
-Imports should use this alias when it improves clarity and avoids
-unnecessary relative traversal.
+Imports should use this alias when it improves clarity and avoids unnecessary relative traversal.
 
-## 8. Evolution
+Generated Prisma types may be used by server-side modules where required.
 
-This structure is the architectural reference for the project.
+Database operations remain encapsulated within repositories.
 
-Changes to the structure or dependency rules must be intentional
-and validated before implementation.
+## 8. Architectural Principles
+
+The following principles guide architectural decisions:
+
+1. **Persistence isolation:** repositories encapsulate database operations.
+2. **Service independence:** services remain independent of repositories.
+3. **Use case orchestration:** use cases coordinate business operations.
+4. **Worker isolation:** workers coordinate background operations.
+5. **Server-side authorization:** protected operations enforce authorization on the server.
+6. **Feature encapsulation:** features expose explicit public interfaces when required.
+7. **Progressive architecture:** new abstractions and directories require concrete justification.
+8. **Architectural enforcement:** dependency boundaries are enforced through automated tooling where applicable.
+
+## 9. Evolution
+
+This document is the architectural reference for IT Helpdesk.
+
+Changes to the application structure, layer responsibilities, or dependency rules must be intentional and validated before implementation.
+
+The implementation, ESLint configuration, and project engineering guidelines must remain consistent with this document.
+
+Avoid architectural changes that introduce complexity without addressing a concrete requirement.

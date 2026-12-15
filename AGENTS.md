@@ -45,40 +45,70 @@ Use descriptive names. Avoid unnecessary abbreviations.
 
 ## 3. Architecture
 
-The application follows a feature-based architecture.
+The application follows a feature-based architecture combined with
+a layered server-side architecture.
+
+The reference architecture is documented in
+`docs/architecture/application-structure.md`.
 
 ### Main responsibilities
 
-- `src/app/`: Next.js routes, layouts and page composition.
+- `src/app/`: Next.js routes, layouts, application entry points,
+  and page composition.
 - `src/components/`: shared UI and layout components.
-- `src/features/`: business features and their internal implementation.
-- `src/lib/`: shared technical infrastructure.
-- `src/server/use-cases/`: cross-feature application workflows.
+- `src/features/`: feature-specific presentation and supporting logic.
+- `src/server/repositories/`: data access and persistence.
+- `src/server/services/`: server-side business logic and technical services.
+- `src/server/use-cases/`: application workflows and authorization.
+- `src/server/workers/`: background processing.
+- `src/lib/`: shared technical infrastructure and utilities.
+- `src/types/`: globally shared types.
 - `e2e/`: end-to-end tests.
 
 ### Feature ownership
 
 The main features are:
 
-- `auth`: authentication user experience and authentication-related schemas.
-- `tickets`: tickets, comments, assignments and ticket history.
-- `users`: user profiles, roles and account management.
-- `categories`: ticket category management.
-- `dashboard`: dashboard data aggregation and presentation.
+- `auth`: authentication user experience and validation schemas.
+- `tickets`: ticket management user experience.
+- `users`: user profiles and account management user experience.
+- `categories`: ticket category management user experience.
+- `dashboard`: dashboard presentation.
 
-Each feature owns its business rules and its internal implementation.
+Features own their presentation logic, components, hooks,
+validation schemas, and feature-specific utilities.
 
-Do not create directories, abstractions or files before there is a concrete need.
+Server-side business operations belong to the appropriate
+server-side layers.
+
+Do not create directories, abstractions or files before there
+is a concrete need.
+
+### Architectural boundaries
+
+- Repositories encapsulate persistence operations.
+- Services remain independent of repositories.
+- Use cases coordinate repositories and services.
+- Workers coordinate background operations using repositories
+  and services.
+- Application entry points delegate business operations to use cases.
+- Presentation modules must not access repositories or database
+  infrastructure directly.
+
+Architectural dependencies are enforced where applicable through
+`eslint-plugin-boundaries`.
 
 ### Cross-feature communication
 
-Features must not depend directly on another feature's internal implementation.
+Features must not depend directly on another feature's internal
+implementation.
 
 When cross-feature communication is necessary:
 
 1. Expose an explicit public interface from the owning feature.
-2. Coordinate multi-feature operations through `src/server/use-cases/`.
-3. Keep domain rules inside their owning feature.
+2. Coordinate server-side business workflows through application
+   use cases.
+3. Preserve the responsibilities of each architectural layer.
 
 Use `public.ts` only when a feature actually needs a public boundary.
 
@@ -103,23 +133,39 @@ Prisma is the application's ORM.
 
 ### Ownership
 
-Each feature owns its database queries and mutations.
+Database queries and mutations belong to
+`src/server/repositories/`.
 
-- `features/tickets/server/`: ticket, comment and history data access.
-- `features/users/server/`: user data access.
-- `features/categories/server/`: category data access.
-- `lib/db/`: shared Prisma client and database infrastructure.
+Shared database infrastructure, including the Prisma client,
+belongs to `src/lib/db/`.
 
-Do not introduce a centralized repository layer.
+Repositories:
 
-Do not access Prisma directly from React components.
+- Encapsulate database queries and mutations.
+- Expose explicit persistence contracts.
+- Translate identifiable persistence errors.
+- Support transaction-scoped database clients when required.
+- Return only the data required by their consumers.
+
+Repositories must not orchestrate business workflows or depend
+on services, use cases, or workers.
+
+Do not access Prisma directly from React components,
+application entry points, services, or workers.
 
 ### Database operations
 
-- Use transactions when a business operation requires multiple writes to succeed or fail together.
+- Use transactions when a business operation requires multiple
+  writes to succeed or fail together.
+- Coordinate transactional business operations at the use-case level.
+- Keep database queries and mutations inside repositories.
 - Record important ticket changes in the ticket history.
-- Avoid transactions for ordinary reads unless there is a demonstrated consistency requirement.
-- Keep database implementation details inside server-side feature modules.
+- Avoid transactions for ordinary reads unless there is a
+  demonstrated consistency requirement.
+- Do not expose unnecessary persistence details to consumers.
+
+Generated Prisma types may be used by server-side modules
+where required.
 
 ## 6. Authentication and authorization
 
@@ -128,9 +174,22 @@ Authentication and authorization are distinct responsibilities.
 - Authentication identifies the current user and establishes their session.
 - Authorization determines which operations the user may perform.
 
-Authentication configuration and shared authorization policies belong in `src/lib/auth/`.
+Authentication responsibilities follow the application's
+server-side architecture.
 
-Feature-specific authentication interfaces and validation belong in `src/features/auth/`.
+- Authentication persistence belongs to `src/server/repositories/`.
+- Password hashing, session token handling, and independent
+  authentication logic belong to `src/server/services/`.
+- Authentication workflows and server-side authorization belong
+  to `src/server/use-cases/`.
+- Authentication user interfaces and feature-specific validation
+  belong to `src/features/auth/`.
+- Framework-specific authentication integration belongs to
+  the appropriate application entry points or shared server-side
+  technical modules.
+
+Authorization must be enforced during protected server-side
+operations.
 
 ### Roles
 
@@ -186,7 +245,15 @@ The application defines three roles:
 
 ## 7. Business rules and error handling
 
-Business rules belong to their owning feature.
+Business rules belong to the server-side modules responsible
+for their execution.
+
+Independent and reusable business logic belongs to services,
+while operation-specific rules and authorization belong to
+application use cases.
+
+Feature-specific presentation logic and validation remain
+within their owning feature.
 
 Use typed business exceptions for identifiable business failures.
 
@@ -214,20 +281,26 @@ Technical logs and error identifiers remain in English.
 
 ## 8. Application use cases
 
-`src/server/use-cases/` contains workflows that coordinate multiple features.
+`src/server/use-cases/` contains application workflows
+that implement business operations.
 
 Use cases may:
 
-- Coordinate operations between feature public interfaces.
+- Coordinate repositories and server-side services.
+- Enforce operation-specific business rules.
+- Enforce server-side authorization.
 - Define the application-level execution sequence.
-- Ensure that a multi-feature operation follows a consistent workflow.
+- Coordinate transactional operations when required.
+- Coordinate operations involving multiple business capabilities.
 
 Use cases must not:
 
-- Replace feature business rules.
-- Become a centralized database access layer.
-- Duplicate validation or authorization policies.
-- Become a general-purpose service collection without clear responsibilities.
+- Implement database queries or mutations directly.
+- Duplicate reusable business logic already provided by services.
+- Depend on presentation modules.
+- Expose unnecessary persistence details.
+- Become a general-purpose service collection without clear
+  responsibilities.
 
 ## 9. Validation
 

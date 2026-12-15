@@ -55,6 +55,10 @@ const eslintConfig = defineConfig([
           pattern: "src/server/services",
         },
         {
+          type: "server-workers",
+          pattern: "src/server/workers",
+        },
+        {
           type: "shared-types",
           pattern: "src/types",
         },
@@ -174,7 +178,8 @@ const eslintConfig = defineConfig([
               },
             },
 
-            // Domain services remain independent of persistence.
+            // Server-side services encapsulate business logic and
+            // technical capabilities independently of repositories.
             {
               from: {
                 element: { type: "server-services" },
@@ -183,6 +188,26 @@ const eslintConfig = defineConfig([
                 to: {
                   element: {
                     type: ["shared-lib", "shared-types"],
+                  },
+                },
+              },
+            },
+
+            // Workers orchestrate background operations using
+            // repositories and server-side services.
+            {
+              from: {
+                element: { type: "server-workers" },
+              },
+              allow: {
+                to: {
+                  element: {
+                    type: [
+                      "server-repositories",
+                      "server-services",
+                      "shared-lib",
+                      "shared-types",
+                    ],
                   },
                 },
               },
