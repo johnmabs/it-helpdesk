@@ -2,7 +2,10 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import type { UserRole } from "../../../generated/prisma/client";
+import {
+  ticketAuthorizationService,
+  type TicketActor,
+} from "@/server/services/ticket-authorization.service";
 
 import { createAttachmentRepository } from "@/server/repositories/attachment.repository";
 import { createFileDeletionJobRepository } from "@/server/repositories/file-deletion-job.repository";
@@ -26,10 +29,7 @@ type UploadTicketAttachmentsTransaction = <T>(
 
 type UploadTicketAttachmentsInput = {
   ticketId: string;
-  actor: {
-    id: string;
-    role: UserRole;
-  };
+  actor: TicketActor;
   files: File[];
 };
 
@@ -46,26 +46,21 @@ async function assertUploadAllowed(
   input: UploadTicketAttachmentsInput,
 ): Promise<void> {
   const tickets = createTicketRepository(tx);
-  const ticket = await tickets.findById(input.ticketId);
+  const ticket = await tickets.findAccessContextById(input.ticketId);
 
   if (!ticket) {
     throw new UploadTicketAttachmentsTicketNotFoundError(input.ticketId);
   }
 
-  const isRequester =
-    input.actor.role === "USER" && ticket.requesterId === input.actor.id;
+  if (!ticketAuthorizationService.canParticipate(input.actor, ticket)) {
+    if (
+      ticketAuthorizationService.canView(input.actor, ticket) &&
+      (ticket.status === "CLOSED" || ticket.status === "CANCELLED")
+    ) {
+      throw new UploadTicketAttachmentsTicketClosedError();
+    }
 
-  const canUpload =
-    input.actor.role === "TECHNICIAN" ||
-    input.actor.role === "ADMIN" ||
-    isRequester;
-
-  if (!canUpload) {
     throw new UploadTicketAttachmentsForbiddenError();
-  }
-
-  if (ticket.status === "CLOSED" || ticket.status === "CANCELLED") {
-    throw new UploadTicketAttachmentsTicketClosedError();
   }
 }
 

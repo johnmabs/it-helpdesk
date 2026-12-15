@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   deleteComment: vi.fn(),
   findManyByCommentId: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
   deleteManyAttachments: vi.fn(),
   deleteManyRevisions: vi.fn(),
   createManyJobs: vi.fn(),
@@ -38,15 +39,30 @@ vi.mock("@/server/repositories/file-deletion-job.repository", () => ({
   })),
 }));
 
+vi.mock("@/server/repositories/ticket.repository", () => ({
+  createTicketRepository: vi.fn(() => ({
+    findAccessContextById: mocks.findTicketAccessContextById,
+  })),
+}));
+
 import {
   CommentDeletionForbiddenError,
   DeleteCommentNotFoundError,
 } from "./delete-comment.errors";
 import { createDeleteCommentUseCase } from "./delete-comment.use-case";
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
 
 const deleteComment = createDeleteCommentUseCase({
   transaction: mocks.transaction,
 });
+
+const ticket: TicketAccessContextRecord = {
+  id: "ticket-1",
+  requesterId: "user-1",
+  currentAssigneeId: null,
+  lastAssigneeId: null,
+  status: "OPEN",
+};
 
 const comment = {
   id: "comment-1",
@@ -80,6 +96,7 @@ describe("deleteComment", () => {
     mocks.deleteManyAttachments.mockResolvedValue(2);
     mocks.deleteManyRevisions.mockResolvedValue(1);
     mocks.deleteComment.mockResolvedValue(undefined);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
   });
 
   it("deletes a comment and schedules deletion of its attachments", async () => {
@@ -123,11 +140,17 @@ describe("deleteComment", () => {
     expect(mocks.deleteComment).toHaveBeenCalledWith(comment.id);
   });
 
-  it("rejects deletion by a user who is neither the author nor an administrator", async () => {
+  it("rejects deletion by an assigned technician who is not the author", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
     await expect(
       deleteComment({
         commentId: comment.id,
-        actor: { id: "other-user", role: "TECHNICIAN" },
+        actor: { id: "technician-1", role: "TECHNICIAN" },
       }),
     ).rejects.toThrow(CommentDeletionForbiddenError);
 
@@ -180,6 +203,114 @@ describe("deleteComment", () => {
       }),
     ).rejects.toThrow("Database failure");
 
+    expect(mocks.deleteComment).not.toHaveBeenCalled();
+  });
+
+  it("allows the currently assigned technician to delete their own comment", async () => {
+    mocks.findById.mockResolvedValue({
+      ...comment,
+      authorId: "technician-1",
+    });
+
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      deleteComment({
+        commentId: comment.id,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(mocks.deleteComment).toHaveBeenCalledWith(comment.id);
+  });
+
+  it("rejects deletion by a technician who is no longer assigned", async () => {
+    mocks.findById.mockResolvedValue({
+      ...comment,
+      authorId: "technician-1",
+    });
+
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      deleteComment({
+        commentId: comment.id,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).rejects.toThrow(CommentDeletionForbiddenError);
+
+    expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
+    expect(mocks.createManyJobs).not.toHaveBeenCalled();
+    expect(mocks.deleteManyAttachments).not.toHaveBeenCalled();
+    expect(mocks.deleteManyRevisions).not.toHaveBeenCalled();
+    expect(mocks.deleteComment).not.toHaveBeenCalled();
+  });
+
+  it.each(["CLOSED", "CANCELLED"] as const)(
+    "rejects comment deletion by the author on %s tickets",
+    async (status) => {
+      mocks.findTicketAccessContextById.mockResolvedValue({
+        ...ticket,
+        status,
+      });
+
+      await expect(
+        deleteComment({
+          commentId: comment.id,
+          actor: { id: comment.authorId, role: "USER" },
+        }),
+      ).rejects.toThrow(CommentDeletionForbiddenError);
+
+      expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
+      expect(mocks.createManyJobs).not.toHaveBeenCalled();
+      expect(mocks.deleteManyAttachments).not.toHaveBeenCalled();
+      expect(mocks.deleteManyRevisions).not.toHaveBeenCalled();
+      expect(mocks.deleteComment).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects comment deletion by an administrator on a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+    });
+
+    await expect(
+      deleteComment({
+        commentId: comment.id,
+        actor: { id: "admin-1", role: "ADMIN" },
+      }),
+    ).rejects.toThrow(CommentDeletionForbiddenError);
+
+    expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
+    expect(mocks.createManyJobs).not.toHaveBeenCalled();
+    expect(mocks.deleteManyAttachments).not.toHaveBeenCalled();
+    expect(mocks.deleteManyRevisions).not.toHaveBeenCalled();
+    expect(mocks.deleteComment).not.toHaveBeenCalled();
+  });
+
+  it("rejects comment deletion when the ticket cannot be found", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
+
+    await expect(
+      deleteComment({
+        commentId: comment.id,
+        actor: { id: comment.authorId, role: "USER" },
+      }),
+    ).rejects.toThrow(CommentDeletionForbiddenError);
+
+    expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
+    expect(mocks.createManyJobs).not.toHaveBeenCalled();
+    expect(mocks.deleteManyAttachments).not.toHaveBeenCalled();
+    expect(mocks.deleteManyRevisions).not.toHaveBeenCalled();
     expect(mocks.deleteComment).not.toHaveBeenCalled();
   });
 });

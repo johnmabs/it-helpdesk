@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   updateContent: vi.fn(),
   createRevision: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
 }));
 
 vi.mock("@/server/repositories/comment.repository", () => ({
@@ -22,15 +23,30 @@ vi.mock("@/server/repositories/comment-revision.repository", () => ({
   })),
 }));
 
+vi.mock("@/server/repositories/ticket.repository", () => ({
+  createTicketRepository: vi.fn(() => ({
+    findAccessContextById: mocks.findTicketAccessContextById,
+  })),
+}));
+
 import {
   CommentUpdateForbiddenError,
   UpdateCommentNotFoundError,
 } from "./update-comment.errors";
 import { createUpdateCommentUseCase } from "./update-comment.use-case";
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
 
 const updateComment = createUpdateCommentUseCase({
   transaction: mocks.transaction,
 });
+
+const ticket: TicketAccessContextRecord = {
+  id: "ticket-1",
+  requesterId: "user-1",
+  currentAssigneeId: null,
+  lastAssigneeId: null,
+  status: "OPEN",
+};
 
 const comment = {
   id: "comment-1",
@@ -62,13 +78,17 @@ describe("updateComment", () => {
     mocks.findById.mockResolvedValue(comment);
     mocks.createRevision.mockResolvedValue({});
     mocks.updateContent.mockResolvedValue(updatedComment);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
   });
 
   it("saves the previous content and updates the comment", async () => {
     await expect(
       updateComment({
         commentId: comment.id,
-        actorId: comment.authorId,
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: "Updated content",
       }),
     ).resolves.toEqual(updatedComment);
@@ -92,7 +112,129 @@ describe("updateComment", () => {
     await expect(
       updateComment({
         commentId: comment.id,
-        actorId: "other-user",
+        actor: {
+          id: "other-user",
+          role: "USER",
+        },
+        content: "Updated content",
+      }),
+    ).rejects.toThrow(CommentUpdateForbiddenError);
+
+    expect(mocks.createRevision).not.toHaveBeenCalled();
+    expect(mocks.updateContent).not.toHaveBeenCalled();
+  });
+
+  it("allows the currently assigned technician to update their own comment", async () => {
+    mocks.findById.mockResolvedValue({
+      ...comment,
+      authorId: "technician-1",
+    });
+
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      updateComment({
+        commentId: comment.id,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+        content: "Updated content",
+      }),
+    ).resolves.toEqual(updatedComment);
+
+    expect(mocks.createRevision).toHaveBeenCalledWith({
+      commentId: comment.id,
+      content: comment.content,
+    });
+
+    expect(mocks.updateContent).toHaveBeenCalledWith(
+      comment.id,
+      "Updated content",
+    );
+  });
+
+  it("rejects comment updates from a technician who is no longer assigned", async () => {
+    mocks.findById.mockResolvedValue({
+      ...comment,
+      authorId: "technician-1",
+    });
+
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      updateComment({
+        commentId: comment.id,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+        content: "Updated content",
+      }),
+    ).rejects.toThrow(CommentUpdateForbiddenError);
+
+    expect(mocks.createRevision).not.toHaveBeenCalled();
+    expect(mocks.updateContent).not.toHaveBeenCalled();
+  });
+
+  it.each(["CLOSED", "CANCELLED"] as const)(
+    "rejects comment updates on %s tickets",
+    async (status) => {
+      mocks.findTicketAccessContextById.mockResolvedValue({
+        ...ticket,
+        status,
+      });
+
+      await expect(
+        updateComment({
+          commentId: comment.id,
+          actor: {
+            id: comment.authorId,
+            role: "USER",
+          },
+          content: "Updated content",
+        }),
+      ).rejects.toThrow(CommentUpdateForbiddenError);
+
+      expect(mocks.createRevision).not.toHaveBeenCalled();
+      expect(mocks.updateContent).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects administrators updating another actor's comment", async () => {
+    await expect(
+      updateComment({
+        commentId: comment.id,
+        actor: {
+          id: "admin-1",
+          role: "ADMIN",
+        },
+        content: "Updated content",
+      }),
+    ).rejects.toThrow(CommentUpdateForbiddenError);
+
+    expect(mocks.createRevision).not.toHaveBeenCalled();
+    expect(mocks.updateContent).not.toHaveBeenCalled();
+  });
+
+  it("rejects comment updates when the ticket cannot be found", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
+
+    await expect(
+      updateComment({
+        commentId: comment.id,
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: "Updated content",
       }),
     ).rejects.toThrow(CommentUpdateForbiddenError);
@@ -107,7 +249,10 @@ describe("updateComment", () => {
     await expect(
       updateComment({
         commentId: "unknown-comment",
-        actorId: "user-1",
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: "Updated content",
       }),
     ).rejects.toThrow(UpdateCommentNotFoundError);
@@ -120,7 +265,10 @@ describe("updateComment", () => {
     await expect(
       updateComment({
         commentId: comment.id,
-        actorId: comment.authorId,
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: comment.content,
       }),
     ).resolves.toEqual(comment);
@@ -137,7 +285,10 @@ describe("updateComment", () => {
     await expect(
       updateComment({
         commentId: comment.id,
-        actorId: comment.authorId,
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: "Updated content",
       }),
     ).rejects.toThrow("Revision creation failed");
@@ -151,7 +302,10 @@ describe("updateComment", () => {
     await expect(
       updateComment({
         commentId: comment.id,
-        actorId: comment.authorId,
+        actor: {
+          id: comment.authorId,
+          role: "USER",
+        },
         content: "Updated content",
       }),
     ).rejects.toThrow("Comment update failed");

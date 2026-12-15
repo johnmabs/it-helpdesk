@@ -1,17 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
+import {
+  CommentListingForbiddenError,
+  ListTicketCommentsTicketNotFoundError,
+} from "./list-ticket-comments.errors";
+
+import { createListTicketCommentsUseCase } from "./list-ticket-comments.use-case";
 
 vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
-  findTicketById: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
   findManyByTicketIdComments: vi.fn(),
   findManyByTicketIdAttachments: vi.fn(),
 }));
 
 vi.mock("@/server/repositories/ticket.repository", () => ({
   createTicketRepository: vi.fn(() => ({
-    findById: mocks.findTicketById,
+    findAccessContextById: mocks.findTicketAccessContextById,
   })),
 }));
 
@@ -27,47 +34,17 @@ vi.mock("@/server/repositories/attachment.repository", () => ({
   })),
 }));
 
-import {
-  CommentListingForbiddenError,
-  ListTicketCommentsTicketNotFoundError,
-} from "./list-ticket-comments.errors";
-
-import { createListTicketCommentsUseCase } from "./list-ticket-comments.use-case";
-
 const listTicketComments = createListTicketCommentsUseCase({
   transaction: mocks.transaction,
 });
 
-const ticket = {
+const ticket: TicketAccessContextRecord = {
   id: "ticket-1",
-  reference: "HD-2026-000001",
-  title: "Test ticket",
-  description: "Test description",
-  status: "OPEN",
-  priority: "MEDIUM",
   requesterId: "user-1",
-  createdById: "user-1",
-  categoryId: "category-1",
   currentAssigneeId: null,
-  requester: {
-    id: "user-1",
-    fullName: "Requester",
-    email: "requester@example.com",
-    phone: null,
-  },
-  creator: {
-    id: "user-1",
-    fullName: "Requester",
-  },
-  assignee: null,
-  category: {
-    id: "category-1",
-    name: "Hardware",
-  },
-  createdAt: new Date(),
-  updatedAt: new Date(),
+  lastAssigneeId: null,
+  status: "OPEN",
 };
-
 const comment = {
   id: "comment-1",
   ticketId: "ticket-1",
@@ -109,7 +86,7 @@ describe("listTicketComments", () => {
       callback({} as never),
     );
 
-    mocks.findTicketById.mockResolvedValue(ticket);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
     mocks.findManyByTicketIdComments.mockResolvedValue([comment]);
     mocks.findManyByTicketIdAttachments.mockResolvedValue([attachment]);
   });
@@ -138,13 +115,72 @@ describe("listTicketComments", () => {
     expect(mocks.findManyByTicketIdAttachments).toHaveBeenCalledWith(ticket.id);
   });
 
-  it("allows technicians to view any ticket's comments", async () => {
+  it("allows the currently assigned technician to view ticket comments", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
     await expect(
       listTicketComments({
         ...input,
         actor: { id: "technician-1", role: "TECHNICIAN" },
       }),
     ).resolves.toHaveLength(1);
+  });
+
+  it("rejects technicians who are not currently assigned to an active ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      listTicketComments({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).rejects.toThrow(CommentListingForbiddenError);
+
+    expect(mocks.findManyByTicketIdComments).not.toHaveBeenCalled();
+    expect(mocks.findManyByTicketIdAttachments).not.toHaveBeenCalled();
+  });
+
+  it("allows the last assigned technician to view a closed ticket's comments", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      listTicketComments({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).resolves.toHaveLength(1);
+  });
+
+  it("rejects technicians who were not the last assignee of a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      listTicketComments({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).rejects.toThrow(CommentListingForbiddenError);
+
+    expect(mocks.findManyByTicketIdComments).not.toHaveBeenCalled();
+    expect(mocks.findManyByTicketIdAttachments).not.toHaveBeenCalled();
   });
 
   it("allows administrators to view any ticket's comments", async () => {
@@ -168,7 +204,7 @@ describe("listTicketComments", () => {
   });
 
   it("throws when the ticket does not exist", async () => {
-    mocks.findTicketById.mockResolvedValue(null);
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
 
     await expect(listTicketComments(input)).rejects.toThrow(
       ListTicketCommentsTicketNotFoundError,

@@ -2,7 +2,12 @@ import "server-only";
 
 import { createCommentRepository } from "@/server/repositories/comment.repository";
 import { createCommentRevisionRepository } from "@/server/repositories/comment-revision.repository";
+import { createTicketRepository } from "@/server/repositories/ticket.repository";
 import type { PrismaClientOrTransaction } from "@/server/repositories/repository.types";
+import {
+  ticketAuthorizationService,
+  type TicketActor,
+} from "@/server/services/ticket-authorization.service";
 
 import {
   CommentUpdateForbiddenError,
@@ -11,7 +16,7 @@ import {
 
 export type UpdateCommentInput = {
   commentId: string;
-  actorId: string;
+  actor: TicketActor;
   content: string;
 };
 
@@ -30,6 +35,7 @@ export function createUpdateCommentUseCase({
     return transaction(async (tx) => {
       const comments = createCommentRepository(tx);
       const revisions = createCommentRevisionRepository(tx);
+      const tickets = createTicketRepository(tx);
 
       const comment = await comments.findById(input.commentId);
 
@@ -37,7 +43,16 @@ export function createUpdateCommentUseCase({
         throw new UpdateCommentNotFoundError(input.commentId);
       }
 
-      if (comment.authorId !== input.actorId) {
+      if (comment.authorId !== input.actor.id) {
+        throw new CommentUpdateForbiddenError();
+      }
+
+      const ticket = await tickets.findAccessContextById(comment.ticketId);
+
+      if (
+        !ticket ||
+        !ticketAuthorizationService.canParticipate(input.actor, ticket)
+      ) {
         throw new CommentUpdateForbiddenError();
       }
 

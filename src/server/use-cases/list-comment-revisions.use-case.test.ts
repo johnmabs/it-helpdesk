@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   findCommentById: vi.fn(),
-  findTicketById: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
   findManyByCommentId: vi.fn(),
 }));
 
@@ -17,7 +17,7 @@ vi.mock("@/server/repositories/comment.repository", () => ({
 
 vi.mock("@/server/repositories/ticket.repository", () => ({
   createTicketRepository: vi.fn(() => ({
-    findById: mocks.findTicketById,
+    findAccessContextById: mocks.findTicketAccessContextById,
   })),
 }));
 
@@ -35,13 +35,18 @@ import {
 
 import { createListCommentRevisionsUseCase } from "./list-comment-revisions.use-case";
 
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
+
 const listCommentRevisions = createListCommentRevisionsUseCase({
   transaction: mocks.transaction,
 });
 
-const ticket = {
+const ticket: TicketAccessContextRecord = {
   id: "ticket-1",
   requesterId: "user-1",
+  currentAssigneeId: null,
+  lastAssigneeId: null,
+  status: "OPEN",
 };
 
 const comment = {
@@ -81,7 +86,7 @@ describe("listCommentRevisions", () => {
     );
 
     mocks.findCommentById.mockResolvedValue(comment);
-    mocks.findTicketById.mockResolvedValue(ticket);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
     mocks.findManyByCommentId.mockResolvedValue(revisions);
   });
 
@@ -97,13 +102,70 @@ describe("listCommentRevisions", () => {
     await expect(listCommentRevisions(input)).resolves.toEqual([]);
   });
 
-  it("allows technicians to view any comment's revisions", async () => {
+  it("allows the currently assigned technician to view comment revisions", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
     await expect(
       listCommentRevisions({
         ...input,
         actor: { id: "technician-1", role: "TECHNICIAN" },
       }),
     ).resolves.toEqual(revisions);
+  });
+
+  it("rejects technicians who are not currently assigned to an active ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      listCommentRevisions({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).rejects.toThrow(CommentRevisionListingForbiddenError);
+
+    expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
+  });
+
+  it("allows the last assigned technician to view a closed ticket's comment revisions", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      listCommentRevisions({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).resolves.toEqual(revisions);
+  });
+
+  it("rejects technicians who were not the last assignee of a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      listCommentRevisions({
+        ...input,
+        actor: { id: "technician-1", role: "TECHNICIAN" },
+      }),
+    ).rejects.toThrow(CommentRevisionListingForbiddenError);
+
+    expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
   });
 
   it("allows administrators to view any comment's revisions", async () => {
@@ -133,12 +195,12 @@ describe("listCommentRevisions", () => {
       ListCommentRevisionsCommentNotFoundError,
     );
 
-    expect(mocks.findTicketById).not.toHaveBeenCalled();
+    expect(mocks.findTicketAccessContextById).not.toHaveBeenCalled();
     expect(mocks.findManyByCommentId).not.toHaveBeenCalled();
   });
 
   it("throws when the ticket does not exist", async () => {
-    mocks.findTicketById.mockResolvedValue(null);
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
 
     await expect(listCommentRevisions(input)).rejects.toThrow(
       ListCommentRevisionsTicketNotFoundError,
@@ -158,7 +220,7 @@ describe("listCommentRevisions", () => {
   });
 
   it("propagates ticket repository errors", async () => {
-    mocks.findTicketById.mockRejectedValue(
+    mocks.findTicketAccessContextById.mockRejectedValue(
       new Error("Ticket retrieval failed"),
     );
 

@@ -3,6 +3,7 @@ import "server-only";
 import { createAttachmentRepository } from "@/server/repositories/attachment.repository";
 import { createCommentRepository } from "@/server/repositories/comment.repository";
 import { createTicketRepository } from "@/server/repositories/ticket.repository";
+import { ticketAuthorizationService } from "@/server/services/ticket-authorization.service";
 import type { PrismaClientOrTransaction } from "@/server/repositories/repository.types";
 
 import {
@@ -46,26 +47,21 @@ export function createCreateCommentUseCase({
       const comments = createCommentRepository(tx);
       const attachments = createAttachmentRepository(tx);
 
-      const ticket = await tickets.findById(input.ticketId);
+      const ticket = await tickets.findAccessContextById(input.ticketId);
 
       if (!ticket) {
         throw new CreateCommentTicketNotFoundError(input.ticketId);
       }
 
-      const isRequester =
-        input.actor.role === "USER" && ticket.requesterId === input.actor.id;
+      if (!ticketAuthorizationService.canParticipate(input.actor, ticket)) {
+        if (
+          ticketAuthorizationService.canView(input.actor, ticket) &&
+          (ticket.status === "CLOSED" || ticket.status === "CANCELLED")
+        ) {
+          throw new TicketCommentsClosedError();
+        }
 
-      const canComment =
-        input.actor.role === "TECHNICIAN" ||
-        input.actor.role === "ADMIN" ||
-        isRequester;
-
-      if (!canComment) {
         throw new CommentCreationForbiddenError();
-      }
-
-      if (ticket.status === "CLOSED" || ticket.status === "CANCELLED") {
-        throw new TicketCommentsClosedError();
       }
 
       const comment = await comments.create({

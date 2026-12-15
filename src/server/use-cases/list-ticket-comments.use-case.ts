@@ -5,6 +5,7 @@ import type { UserRole } from "../../../generated/prisma/client";
 import { createAttachmentRepository } from "@/server/repositories/attachment.repository";
 import { createCommentRepository } from "@/server/repositories/comment.repository";
 import { createTicketRepository } from "@/server/repositories/ticket.repository";
+import { ticketAuthorizationService } from "@/server/services/ticket-authorization.service";
 import type { PrismaClientOrTransaction } from "@/server/repositories/repository.types";
 
 import {
@@ -62,24 +63,15 @@ export function createListTicketCommentsUseCase({
       const comments = createCommentRepository(tx);
       const attachments = createAttachmentRepository(tx);
 
-      const ticket = await tickets.findById(input.ticketId);
+      const ticket = await tickets.findAccessContextById(input.ticketId);
 
       if (!ticket) {
         throw new ListTicketCommentsTicketNotFoundError(input.ticketId);
       }
 
-      const isRequester =
-        input.actor.role === "USER" && ticket.requesterId === input.actor.id;
-
-      const canView =
-        input.actor.role === "TECHNICIAN" ||
-        input.actor.role === "ADMIN" ||
-        isRequester;
-
-      if (!canView) {
+      if (!ticketAuthorizationService.canView(input.actor, ticket)) {
         throw new CommentListingForbiddenError();
       }
-
       const commentRecords = await comments.findManyByTicketId(ticket.id);
 
       if (commentRecords.length === 0) {

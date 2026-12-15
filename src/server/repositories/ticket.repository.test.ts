@@ -127,6 +127,91 @@ describe("ticketRepository", () => {
     });
   });
 
+  describe("findAccessContextById", () => {
+    it("returns the ticket access context with the last assignee", async () => {
+      prismaMocks.findUnique.mockResolvedValue({
+        id: "ticket-123",
+        requesterId: "user-123",
+        currentAssigneeId: null,
+        status: "CLOSED",
+        assignments: [
+          {
+            technicianId: "technician-123",
+          },
+        ],
+      });
+
+      const result = await ticketRepository.findAccessContextById("ticket-123");
+
+      expect(result).toEqual({
+        id: "ticket-123",
+        requesterId: "user-123",
+        currentAssigneeId: null,
+        lastAssigneeId: "technician-123",
+        status: "CLOSED",
+      });
+
+      expect(prismaMocks.findUnique).toHaveBeenCalledWith({
+        where: {
+          id: "ticket-123",
+        },
+        select: {
+          id: true,
+          requesterId: true,
+          currentAssigneeId: true,
+          status: true,
+          assignments: {
+            select: {
+              technicianId: true,
+            },
+            orderBy: {
+              assignedAt: "desc",
+            },
+            take: 1,
+          },
+        },
+      });
+    });
+
+    it("returns a null last assignee when no assignment history exists", async () => {
+      prismaMocks.findUnique.mockResolvedValue({
+        id: "ticket-123",
+        requesterId: "user-123",
+        currentAssigneeId: null,
+        status: "OPEN",
+        assignments: [],
+      });
+
+      const result = await ticketRepository.findAccessContextById("ticket-123");
+
+      expect(result).toEqual({
+        id: "ticket-123",
+        requesterId: "user-123",
+        currentAssigneeId: null,
+        lastAssigneeId: null,
+        status: "OPEN",
+      });
+    });
+
+    it("returns null when the ticket does not exist", async () => {
+      prismaMocks.findUnique.mockResolvedValue(null);
+
+      await expect(
+        ticketRepository.findAccessContextById("unknown"),
+      ).resolves.toBeNull();
+    });
+
+    it("wraps unexpected Prisma errors", async () => {
+      const databaseError = new Error("Database connection failed");
+
+      prismaMocks.findUnique.mockRejectedValue(databaseError);
+
+      await expect(
+        ticketRepository.findAccessContextById("ticket-123"),
+      ).rejects.toBeInstanceOf(TicketRepositoryError);
+    });
+  });
+
   describe("findByReference", () => {
     it("returns a detailed ticket", async () => {
       prismaMocks.findUnique.mockResolvedValue(ticketDetail);

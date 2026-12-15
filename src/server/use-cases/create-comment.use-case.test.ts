@@ -4,14 +4,14 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
-  findTicketById: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
   createComment: vi.fn(),
   attachManyToComment: vi.fn(),
 }));
 
 vi.mock("@/server/repositories/ticket.repository", () => ({
   createTicketRepository: vi.fn(() => ({
-    findById: mocks.findTicketById,
+    findAccessContextById: mocks.findTicketAccessContextById,
   })),
 }));
 
@@ -35,39 +35,18 @@ import {
   TicketCommentsClosedError,
 } from "./create-comment.errors";
 import { createCreateCommentUseCase } from "./create-comment.use-case";
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
 
 const createComment = createCreateCommentUseCase({
   transaction: mocks.transaction,
 });
 
-const ticket = {
+const ticket: TicketAccessContextRecord = {
   id: "ticket-1",
-  reference: "HD-2026-000001",
-  title: "Test ticket",
-  description: "Test description",
-  status: "OPEN",
-  priority: "MEDIUM",
   requesterId: "user-1",
-  createdById: "user-1",
-  categoryId: "category-1",
   currentAssigneeId: null,
-  requester: {
-    id: "user-1",
-    fullName: "Requester",
-    email: "requester@example.com",
-    phone: null,
-  },
-  creator: {
-    id: "user-1",
-    fullName: "Requester",
-  },
-  assignee: null,
-  category: {
-    id: "category-1",
-    name: "Hardware",
-  },
-  createdAt: new Date(),
-  updatedAt: new Date(),
+  lastAssigneeId: null,
+  status: "OPEN",
 };
 
 const comment = {
@@ -100,7 +79,7 @@ describe("createComment", () => {
       callback({} as never),
     );
 
-    mocks.findTicketById.mockResolvedValue(ticket);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
     mocks.createComment.mockResolvedValue(comment);
     mocks.attachManyToComment.mockResolvedValue(0);
   });
@@ -117,7 +96,13 @@ describe("createComment", () => {
     expect(mocks.attachManyToComment).not.toHaveBeenCalled();
   });
 
-  it("allows technicians to comment on any ticket", async () => {
+  it("allows the currently assigned technician to comment on a ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
     await expect(
       createComment({
         ...input,
@@ -135,7 +120,70 @@ describe("createComment", () => {
     });
   });
 
-  it("allows administrators to comment on any ticket", async () => {
+  it("rejects technicians who are not currently assigned to a ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      createComment({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(CommentCreationForbiddenError);
+
+    expect(mocks.createComment).not.toHaveBeenCalled();
+    expect(mocks.attachManyToComment).not.toHaveBeenCalled();
+  });
+
+  it("rejects comments from the last assigned technician on a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      createComment({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(TicketCommentsClosedError);
+
+    expect(mocks.createComment).not.toHaveBeenCalled();
+  });
+
+  it("rejects unauthorized technicians without exposing the closed ticket status", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      createComment({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(CommentCreationForbiddenError);
+
+    expect(mocks.createComment).not.toHaveBeenCalled();
+  });
+
+  it("allows administrators to comment on active tickets", async () => {
     await expect(
       createComment({
         ...input,
@@ -162,7 +210,7 @@ describe("createComment", () => {
   });
 
   it("throws when the ticket does not exist", async () => {
-    mocks.findTicketById.mockResolvedValue(null);
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
 
     await expect(createComment(input)).rejects.toThrow(
       CreateCommentTicketNotFoundError,
@@ -174,7 +222,7 @@ describe("createComment", () => {
   it.each(["CLOSED", "CANCELLED"] as const)(
     "rejects comments on %s tickets",
     async (status) => {
-      mocks.findTicketById.mockResolvedValue({
+      mocks.findTicketAccessContextById.mockResolvedValue({
         ...ticket,
         status,
       });
@@ -188,7 +236,7 @@ describe("createComment", () => {
   );
 
   it("allows comments on resolved tickets", async () => {
-    mocks.findTicketById.mockResolvedValue({
+    mocks.findTicketAccessContextById.mockResolvedValue({
       ...ticket,
       status: "RESOLVED",
     });

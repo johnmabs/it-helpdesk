@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
-  findTicketById: vi.fn(),
+  findTicketAccessContextById: vi.fn(),
   validateFiles: vi.fn(),
   write: vi.fn(),
   createAttachment: vi.fn(),
@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/server/repositories/ticket.repository", () => ({
   createTicketRepository: vi.fn(() => ({
-    findById: mocks.findTicketById,
+    findAccessContextById: mocks.findTicketAccessContextById,
   })),
 }));
 
@@ -37,6 +37,7 @@ import {
   UploadTicketAttachmentsTicketNotFoundError,
 } from "./upload-ticket-attachments.errors";
 import { createUploadTicketAttachmentsUseCase } from "./upload-ticket-attachments.use-case";
+import type { TicketAccessContextRecord } from "@/server/repositories/ticket.repository";
 
 const file = new File(["test content"], "document.pdf", {
   type: "application/pdf",
@@ -49,9 +50,11 @@ const validatedFile = {
   size: file.size,
 };
 
-const ticket = {
+const ticket: TicketAccessContextRecord = {
   id: "ticket-1",
   requesterId: "user-1",
+  currentAssigneeId: null,
+  lastAssigneeId: null,
   status: "OPEN",
 };
 
@@ -97,7 +100,7 @@ describe("uploadTicketAttachments", () => {
       callback({} as never),
     );
 
-    mocks.findTicketById.mockResolvedValue(ticket);
+    mocks.findTicketAccessContextById.mockResolvedValue(ticket);
     mocks.validateFiles.mockResolvedValue([validatedFile]);
     mocks.write.mockResolvedValue(undefined);
     mocks.createAttachment.mockResolvedValue(attachment);
@@ -133,7 +136,13 @@ describe("uploadTicketAttachments", () => {
     expect(mocks.createManyDeletionJobs).not.toHaveBeenCalled();
   });
 
-  it("allows technicians to upload attachments to any ticket", async () => {
+  it("allows the currently assigned technician to upload attachments", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-1",
+      lastAssigneeId: "technician-1",
+    });
+
     await expect(
       createUploadTicketAttachments({
         ...input,
@@ -143,9 +152,15 @@ describe("uploadTicketAttachments", () => {
         },
       }),
     ).resolves.toEqual([attachment]);
+
+    expect(mocks.createAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uploadedById: "technician-1",
+      }),
+    );
   });
 
-  it("allows administrators to upload attachments to any ticket", async () => {
+  it("allows administrators to upload attachments to non-terminal tickets", async () => {
     await expect(
       createUploadTicketAttachments({
         ...input,
@@ -173,7 +188,7 @@ describe("uploadTicketAttachments", () => {
   });
 
   it("throws when the ticket does not exist", async () => {
-    mocks.findTicketById.mockResolvedValue(null);
+    mocks.findTicketAccessContextById.mockResolvedValue(null);
 
     await expect(createUploadTicketAttachments(input)).rejects.toThrow(
       UploadTicketAttachmentsTicketNotFoundError,
@@ -186,7 +201,7 @@ describe("uploadTicketAttachments", () => {
   it.each(["CLOSED", "CANCELLED"] as const)(
     "rejects uploads to %s tickets",
     async (status) => {
-      mocks.findTicketById.mockResolvedValue({
+      mocks.findTicketAccessContextById.mockResolvedValue({
         ...ticket,
         status,
       });
@@ -201,7 +216,7 @@ describe("uploadTicketAttachments", () => {
   );
 
   it("allows uploads to resolved tickets", async () => {
-    mocks.findTicketById.mockResolvedValue({
+    mocks.findTicketAccessContextById.mockResolvedValue({
       ...ticket,
       status: "RESOLVED",
     });
@@ -277,10 +292,12 @@ describe("uploadTicketAttachments", () => {
   });
 
   it("schedules cleanup if the ticket becomes unavailable before metadata creation", async () => {
-    mocks.findTicketById.mockResolvedValueOnce(ticket).mockResolvedValueOnce({
-      ...ticket,
-      status: "CLOSED",
-    });
+    mocks.findTicketAccessContextById
+      .mockResolvedValueOnce(ticket)
+      .mockResolvedValueOnce({
+        ...ticket,
+        status: "CLOSED",
+      });
 
     await expect(createUploadTicketAttachments(input)).rejects.toThrow(
       UploadTicketAttachmentsTicketClosedError,
@@ -288,6 +305,103 @@ describe("uploadTicketAttachments", () => {
 
     expect(mocks.write).toHaveBeenCalledOnce();
     expect(mocks.createAttachment).not.toHaveBeenCalled();
+    expect(mocks.createManyDeletionJobs).toHaveBeenCalledWith([
+      "storage-key-1",
+    ]);
+  });
+
+  it("rejects uploads from a technician who is not assigned to the ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      currentAssigneeId: "technician-2",
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      createUploadTicketAttachments({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(UploadTicketAttachmentsForbiddenError);
+
+    expect(mocks.validateFiles).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(mocks.createAttachment).not.toHaveBeenCalled();
+  });
+
+  it("rejects uploads from the last assigned technician on a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-1",
+    });
+
+    await expect(
+      createUploadTicketAttachments({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(UploadTicketAttachmentsTicketClosedError);
+
+    expect(mocks.validateFiles).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
+  });
+
+  it("rejects uploads from an unauthorized technician on a closed ticket", async () => {
+    mocks.findTicketAccessContextById.mockResolvedValue({
+      ...ticket,
+      status: "CLOSED",
+      currentAssigneeId: null,
+      lastAssigneeId: "technician-2",
+    });
+
+    await expect(
+      createUploadTicketAttachments({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(UploadTicketAttachmentsForbiddenError);
+
+    expect(mocks.validateFiles).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
+  });
+
+  it("schedules cleanup if the technician loses their assignment before metadata creation", async () => {
+    mocks.findTicketAccessContextById
+      .mockResolvedValueOnce({
+        ...ticket,
+        currentAssigneeId: "technician-1",
+        lastAssigneeId: "technician-1",
+      })
+      .mockResolvedValueOnce({
+        ...ticket,
+        currentAssigneeId: "technician-2",
+        lastAssigneeId: "technician-2",
+      });
+
+    await expect(
+      createUploadTicketAttachments({
+        ...input,
+        actor: {
+          id: "technician-1",
+          role: "TECHNICIAN",
+        },
+      }),
+    ).rejects.toThrow(UploadTicketAttachmentsForbiddenError);
+
+    expect(mocks.write).toHaveBeenCalledOnce();
+    expect(mocks.createAttachment).not.toHaveBeenCalled();
+
     expect(mocks.createManyDeletionJobs).toHaveBeenCalledWith([
       "storage-key-1",
     ]);

@@ -60,6 +60,14 @@ export type TicketListItem = {
   createdAt: Date;
 };
 
+export type TicketAccessContextRecord = {
+  id: string;
+  requesterId: string;
+  currentAssigneeId: string | null;
+  lastAssigneeId: string | null;
+  status: TicketStatus;
+};
+
 const ticketDetailSelect = {
   id: true,
   reference: true,
@@ -126,6 +134,22 @@ const ticketListItemSelect = {
     },
   },
   createdAt: true,
+} satisfies Prisma.TicketSelect;
+
+const ticketAccessContextSelect = {
+  id: true,
+  requesterId: true,
+  currentAssigneeId: true,
+  status: true,
+  assignments: {
+    select: {
+      technicianId: true,
+    },
+    orderBy: {
+      assignedAt: "desc",
+    },
+    take: 1,
+  },
 } satisfies Prisma.TicketSelect;
 
 export type TicketDetailRecord = Prisma.TicketGetPayload<{
@@ -308,6 +332,34 @@ export function createTicketRepository(
         throw new TicketRepositoryError("Failed to retrieve ticket by id.", {
           cause: error,
         });
+      }
+    },
+
+    async findAccessContextById(
+      id: string,
+    ): Promise<TicketAccessContextRecord | null> {
+      try {
+        const ticket = await client.ticket.findUnique({
+          where: { id },
+          select: ticketAccessContextSelect,
+        });
+
+        if (!ticket) {
+          return null;
+        }
+
+        return {
+          id: ticket.id,
+          requesterId: ticket.requesterId,
+          currentAssigneeId: ticket.currentAssigneeId,
+          lastAssigneeId: ticket.assignments[0]?.technicianId ?? null,
+          status: ticket.status,
+        };
+      } catch (error) {
+        throw new TicketRepositoryError(
+          "Failed to retrieve ticket access context.",
+          { cause: error },
+        );
       }
     },
 

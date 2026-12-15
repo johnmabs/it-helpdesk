@@ -1,5 +1,10 @@
 import "server-only";
 
+import { createTicketRepository } from "@/server/repositories/ticket.repository";
+import {
+  ticketAuthorizationService,
+  type TicketActor,
+} from "@/server/services/ticket-authorization.service";
 import { createAttachmentRepository } from "@/server/repositories/attachment.repository";
 import { createCommentRepository } from "@/server/repositories/comment.repository";
 import { createCommentRevisionRepository } from "@/server/repositories/comment-revision.repository";
@@ -11,14 +16,9 @@ import {
   DeleteCommentNotFoundError,
 } from "./delete-comment.errors";
 
-import type { UserRole } from "../../../generated/prisma/client";
-
 export type DeleteCommentInput = {
   commentId: string;
-  actor: {
-    id: string;
-    role: UserRole;
-  };
+  actor: TicketActor;
 };
 
 export type DeleteCommentTransaction = <T>(
@@ -36,6 +36,7 @@ export function createDeleteCommentUseCase({
     input: DeleteCommentInput,
   ): Promise<void> {
     await transaction(async (tx) => {
+      const tickets = createTicketRepository(tx);
       const comments = createCommentRepository(tx);
       const revisions = createCommentRevisionRepository(tx);
       const attachments = createAttachmentRepository(tx);
@@ -51,6 +52,15 @@ export function createDeleteCommentUseCase({
       const isAdmin = input.actor.role === "ADMIN";
 
       if (!isAuthor && !isAdmin) {
+        throw new CommentDeletionForbiddenError();
+      }
+
+      const ticket = await tickets.findAccessContextById(comment.ticketId);
+
+      if (
+        !ticket ||
+        !ticketAuthorizationService.canParticipate(input.actor, ticket)
+      ) {
         throw new CommentDeletionForbiddenError();
       }
 
